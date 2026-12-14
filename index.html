@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dev Script Runner</title>
+  </head>
+  <body>
+    <aside id="sidebar">
+      <div id="sidebar-scroll">
+        <div class="brand">Dev Script Runner</div>
+
+        <section>
+          <header>
+            <span data-i18n="side.groups"></span>
+            <button class="icon" id="add-group" data-i18n-title="side.addGroup">+</button>
+          </header>
+          <div id="groups"></div>
+        </section>
+
+        <section>
+          <header>
+            <span data-i18n="side.packages"></span>
+            <button class="icon" id="add-package" data-i18n-title="side.addPackage">+</button>
+          </header>
+          <div id="packages"></div>
+        </section>
+
+        <section>
+          <header>
+            <span data-i18n="side.commands"></span>
+            <button class="icon" id="add-command" data-i18n-title="side.addCommand">+</button>
+          </header>
+          <div id="commands"></div>
+        </section>
+      </div>
+
+      <footer id="sidebar-footer">
+        <div class="footer-icons">
+          <button class="icon" id="lang-btn">
+            <svg viewBox="0 0 24 24"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg>
+          </button>
+          <button class="icon" id="theme-btn"></button>
+        </div>
+        <div class="footer-text" data-i18n="footer.by"></div>
+        <div class="footer-text" id="app-version"></div>
+        <button id="donate">
+          <svg viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /></svg>
+          <span data-i18n="footer.donate"></span>
+        </button>
+      </footer>
+    </aside>
+
+    <main>
+      <div id="view-header">
+        <div class="titles">
+          <div id="view-title"></div>
+          <div id="view-status"></div>
+        </div>
+        <div id="tabs"></div>
+        <div id="view-members"></div>
+        <div class="actions" id="view-actions"></div>
+      </div>
+      <div id="term-wrap">
+        <div id="terminal"></div>
+        <div id="info"></div>
+        <div id="empty">
+          <p data-i18n-html="empty.add"></p>
+          <p class="hint" data-i18n-html="empty.hint"></p>
+        </div>
+      </div>
+    </main>
+
+    <dialog id="command-dialog">
+      <form method="dialog">
+        <h2 id="command-dialog-title"></h2>
+        <label><span data-i18n="dlg.name"></span> <input name="name" required data-i18n-placeholder="dlg.phName" /></label>
+        <label><span data-i18n="dlg.folder"></span>
+          <span class="row">
+            <input name="cwd" required placeholder="E:\Projetos\agenda\backend" />
+            <button type="button" id="pick-cwd" data-i18n="btn.pick"></button>
+          </span>
+        </label>
+        <label><span data-i18n="dlg.command"></span> <input name="command" required placeholder="python -m uvicorn app.main:app --reload" /></label>
+        <menu>
+          <button value="cancel" formnovalidate data-i18n="btn.cancel"></button>
+          <button value="ok" class="primary" data-i18n="btn.save"></button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="group-dialog">
+      <form method="dialog">
+        <h2 id="group-dialog-title"></h2>
+        <label><span data-i18n="dlg.name"></span> <input name="name" required data-i18n-placeholder="dlg.phGroup" /></label>
+        <div class="label" data-i18n="dlg.groupMembers"></div>
+        <div id="group-targets"></div>
+        <menu>
+          <button value="cancel" formnovalidate data-i18n="btn.cancel"></button>
+          <button value="ok" class="primary" data-i18n="btn.save"></button>
+        </menu>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

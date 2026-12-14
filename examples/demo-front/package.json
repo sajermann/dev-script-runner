@@ -1,0 +1,8 @@
+{
+  "name": "demo-front",
+  "private": true,
+  "scripts": {
+    "dev": "node ../ticker.cjs front",
+    "build": "node ../ticker.cjs front test"
+  }
+}

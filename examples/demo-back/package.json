@@ -1,0 +1,9 @@
+{
+  "name": "demo-back",
+  "private": true,
+  "scripts": {
+    "dev": "node ../ticker.cjs back",
+    "test": "node ../ticker.cjs back test",
+    "broken": "node ../ticker.cjs back fail"
+  }
+}
