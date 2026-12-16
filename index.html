@@ -7,8 +7,13 @@
   </head>
   <body>
     <aside id="sidebar">
+      <div class="brand">Dev Script Runner</div>
+      <div id="search-wrap">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+        <input id="search" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="side.search" data-i18n-title="side.searchHint" />
+        <button class="icon" id="search-clear" data-i18n-title="side.searchClear" hidden>✕</button>
+      </div>
       <div id="sidebar-scroll">
-        <div class="brand">Dev Script Runner</div>
 
         <section>
           <header>
@@ -41,6 +46,7 @@
             <svg viewBox="0 0 24 24"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></svg>
           </button>
           <button class="icon" id="theme-btn"></button>
+          <button class="icon" id="settings-btn" data-i18n-title="set.title"><svg viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg></button>
         </div>
         <div class="footer-text" data-i18n="footer.by"></div>
         <div class="footer-text" id="app-version"></div>
@@ -50,6 +56,7 @@
         </button>
       </footer>
     </aside>
+    <div id="sidebar-resizer" data-i18n-title="side.resize"></div>
 
     <main>
       <div id="view-header">
@@ -63,6 +70,14 @@
       </div>
       <div id="term-wrap">
         <div id="terminal"></div>
+        <div id="find-bar" hidden>
+          <input id="find-input" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="find.placeholder" />
+          <span id="find-count"></span>
+          <button class="icon" id="find-case" data-i18n-title="find.case">Aa</button>
+          <button class="icon" id="find-prev" data-i18n-title="find.prev">↑</button>
+          <button class="icon" id="find-next" data-i18n-title="find.next">↓</button>
+          <button class="icon" id="find-close" data-i18n-title="find.close">✕</button>
+        </div>
         <div id="info"></div>
         <div id="empty">
           <p data-i18n-html="empty.add"></p>
@@ -78,13 +93,55 @@
         <label><span data-i18n="dlg.folder"></span>
           <span class="row">
             <input name="cwd" required placeholder="E:\Projetos\agenda\backend" />
-            <button type="button" id="pick-cwd" data-i18n="btn.pick"></button>
+            <button type="button" id="pick-cwd" class="with-icon"><svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><span data-i18n="btn.pick"></span></button>
           </span>
         </label>
         <label><span data-i18n="dlg.command"></span> <input name="command" required placeholder="python -m uvicorn app.main:app --reload" /></label>
+        <label class="check"><input type="checkbox" name="saveLog" /> <span><span data-i18n="dlg.saveLog"></span><small data-i18n="dlg.saveLogHint"></small></span></label>
         <menu>
-          <button value="cancel" formnovalidate data-i18n="btn.cancel"></button>
-          <button value="ok" class="primary" data-i18n="btn.save"></button>
+          <button value="cancel" formnovalidate class="with-icon"><svg viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg><span data-i18n="btn.cancel"></span></button>
+          <button value="ok" class="primary with-icon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span data-i18n="btn.save"></span></button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="package-dialog">
+      <form method="dialog">
+        <h2 id="package-dialog-title"></h2>
+        <label><span data-i18n="dlg.name"></span> <input name="label" /></label>
+        <div class="hint" data-i18n="dlg.pkgNameHint"></div>
+        <label><span data-i18n="dlg.file"></span> <input name="path" readonly tabindex="-1" class="readonly" /></label>
+        <label class="check"><input type="checkbox" name="saveLog" /> <span><span data-i18n="dlg.saveLog"></span><small data-i18n="dlg.saveLogHint"></small></span></label>
+        <menu>
+          <button value="cancel" formnovalidate class="with-icon"><svg viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg><span data-i18n="btn.cancel"></span></button>
+          <button value="ok" class="primary with-icon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span data-i18n="btn.save"></span></button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog">
+      <form method="dialog">
+        <h2 data-i18n="set.title"></h2>
+        <h3 data-i18n="set.memory"></h3>
+        <label><span data-i18n="set.history"></span> <select name="historyLines"></select></label>
+        <div class="hint" id="history-estimate"></div>
+        <h3 data-i18n="set.logs"></h3>
+        <div class="hint" data-i18n="set.logsHint"></div>
+        <label><span data-i18n="set.logDir"></span>
+          <span class="row">
+            <input name="logDir" />
+            <button type="button" id="pick-log-dir" class="with-icon"><svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><span data-i18n="btn.pick"></span></button>
+          </span>
+        </label>
+        <div class="row links">
+          <button type="button" id="open-log-dir" class="with-icon"><svg viewBox="0 0 24 24"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg><span data-i18n="set.openDir"></span></button>
+          <button type="button" id="default-log-dir" class="with-icon"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg><span data-i18n="set.defaultDir"></span></button>
+        </div>
+        <label><span data-i18n="set.retention"></span> <input name="logRetentionDays" type="number" min="0" max="3650" step="1" class="short" /></label>
+        <div class="hint" data-i18n="set.retentionHint"></div>
+        <menu>
+          <button value="cancel" formnovalidate class="with-icon"><svg viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg><span data-i18n="btn.cancel"></span></button>
+          <button value="ok" class="primary with-icon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span data-i18n="btn.save"></span></button>
         </menu>
       </form>
     </dialog>
@@ -96,8 +153,8 @@
         <div class="label" data-i18n="dlg.groupMembers"></div>
         <div id="group-targets"></div>
         <menu>
-          <button value="cancel" formnovalidate data-i18n="btn.cancel"></button>
-          <button value="ok" class="primary" data-i18n="btn.save"></button>
+          <button value="cancel" formnovalidate class="with-icon"><svg viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg><span data-i18n="btn.cancel"></span></button>
+          <button value="ok" class="primary with-icon"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span data-i18n="btn.save"></span></button>
         </menu>
       </form>
     </dialog>

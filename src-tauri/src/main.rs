@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod job;
+mod log;
 mod procs;
 mod tree;
 
@@ -97,6 +98,30 @@ fn read_package(path: String) -> Result<PackageInfo, String> {
     })
 }
 
+/// Where logs go unless the user picks another folder in the settings.
+#[tauri::command]
+fn default_log_dir(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("logs").to_string_lossy().into_owned())
+}
+
+/// Opens a log file in the default editor, or a folder in Explorer (created if missing).
+/// Explorer starts it, so nothing opened here joins a command's process tree.
+#[tauri::command]
+fn open_path(path: String, dir: bool) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if dir {
+        std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+    } else if !p.is_file() || p.extension().and_then(|e| e.to_str()) != Some("log") {
+        return Err(format!("Arquivo não encontrado: {path}"));
+    }
+    std::process::Command::new("explorer.exe")
+        .arg(&p)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     // Whatever a previous run could not stop (the app was killed or crashed) is stopped now.
     procs::cleanup_leftovers();
@@ -113,6 +138,9 @@ fn main() {
             procs::stop_process,
             procs::resize_all,
             procs::list_running,
+            default_log_dir,
+            open_path,
+            log::cleanup_logs,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Dev Script Runner");

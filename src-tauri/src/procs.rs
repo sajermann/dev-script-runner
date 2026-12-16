@@ -3,6 +3,7 @@
 //! whoever ended them: the user, a crash, or another program killing them.
 
 use crate::job::Job;
+use crate::log::{LogSpec, LogWriter};
 use crate::tree::{self, Tracked};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
@@ -20,6 +21,8 @@ struct Proc {
     job: Arc<Job>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     stopping: Arc<AtomicBool>,
+    log_path: Option<String>,
+    log: Arc<Mutex<Option<LogWriter>>>,
 }
 
 #[derive(Default)]
@@ -106,6 +109,17 @@ struct ExitEvent {
 pub struct RunningInfo {
     id: String,
     run_id: u64,
+    log_path: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartInfo {
+    run_id: u64,
+    /// Where this play's output is being saved, when saving is on.
+    log_path: Option<String>,
+    /// Saving was on but the file could not be made; the command runs anyway.
+    log_error: Option<String>,
 }
 
 fn script_dir() -> PathBuf {
@@ -181,7 +195,8 @@ pub fn start_process(
     command: String,
     cols: u16,
     rows: u16,
-) -> Result<u64, String> {
+    log: Option<LogSpec>,
+) -> Result<StartInfo, String> {
     let procs = state.inner().clone();
     if procs.map.lock().unwrap().contains_key(&id) {
         return Err("Já está rodando".into());
@@ -239,6 +254,13 @@ pub fn start_process(
     let killer = child.clone_killer();
     let stopping = Arc::new(AtomicBool::new(false));
 
+    let (log_writer, log_path, log_error) = match log.as_ref().map(LogWriter::create) {
+        Some(Ok((w, path))) => (Some(w), Some(path.to_string_lossy().into_owned()), None),
+        Some(Err(e)) => (None, None, Some(e)),
+        None => (None, None, None),
+    };
+    let log_writer = Arc::new(Mutex::new(log_writer));
+
     procs.map.lock().unwrap().insert(
         id.clone(),
         Proc {
@@ -247,6 +269,8 @@ pub fn start_process(
             job: job.clone(),
             killer,
             stopping: stopping.clone(),
+            log_path: log_path.clone(),
+            log: log_writer.clone(),
         },
     );
 
@@ -279,6 +303,7 @@ pub fn start_process(
     {
         let app = app.clone();
         let id = id.clone();
+        let log_writer = log_writer.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
             let mut carry = Vec::new();
@@ -292,6 +317,9 @@ pub fn start_process(
                         }
                         let data = decode(&mut carry, &buf[..n]);
                         if !data.is_empty() {
+                            if let Some(w) = log_writer.lock().unwrap().as_mut() {
+                                w.feed(&data);
+                            }
                             let _ = app.emit("proc-output", OutputEvent { id: &id, run_id, data });
                         }
                     }
@@ -329,6 +357,9 @@ pub fn start_process(
         procs.save_registry();
         let _ = std::fs::remove_file(&script);
         let code = status.ok().map(|s| s.exit_code());
+        if let Some(mut w) = log_writer.lock().unwrap().take() {
+            w.finish(code, stopping.load(Ordering::SeqCst));
+        }
         let _ = app.emit(
             "proc-exit",
             ExitEvent {
@@ -340,7 +371,11 @@ pub fn start_process(
         );
     });
 
-    Ok(run_id)
+    Ok(StartInfo {
+        run_id,
+        log_path,
+        log_error,
+    })
 }
 
 #[tauri::command]
@@ -372,6 +407,9 @@ pub fn resize_all(state: State<'_, Arc<Procs>>, cols: u16, rows: u16) {
     };
     for p in state.map.lock().unwrap().values() {
         if let Some(m) = &p.master {
+            if let Some(w) = p.log.lock().unwrap().as_mut() {
+                w.resized();
+            }
             let _ = m.resize(size);
         }
     }
@@ -387,6 +425,7 @@ pub fn list_running(state: State<'_, Arc<Procs>>) -> Vec<RunningInfo> {
         .map(|(id, p)| RunningInfo {
             id: id.clone(),
             run_id: p.run_id,
+            log_path: p.log_path.clone(),
         })
         .collect()
 }

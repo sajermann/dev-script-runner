@@ -19,6 +19,11 @@ parar e ver a saída.
   copia. Parar é só pelo botão.
 - **Processo que morre por fora** (crash, outra ferramenta ou uma IA matou, porta ocupada) fica vermelho com código de
   saída e horário, pronto para dar play de novo. Estados: rodando, parado por você, terminou (código 0), morreu.
+- **Hora em cada linha** do terminal (e no grupo), numa margem cinza à esquerda.
+- **Busca:** na barra lateral (nomes, pastas, comandos) e no terminal (tudo o que ele guarda, inclusive o que rolou).
+- **Logs em disco (opcional, desligado por padrão):** ligado em cada pacote ou comando no modal de editar (✎). Um
+  `.log` por play, sem códigos de cor e com a hora em cada linha. Pasta e limpeza automática ficam nas configurações
+  (engrenagem no rodapé), junto com o tamanho do histórico em memória.
 - **Abas no cabeçalho:** Terminal e package.json (ou Comando, nos comandos livres), que mostra o que foi lido, quando
   foi lido, o botão reler e o JSON formatado como no VS Code.
 
@@ -60,9 +65,24 @@ filho, `test` termina com 0, `broken` morre com código 1).
   feito).
 - **Só redimensionar o pty quando o tamanho muda de verdade** (`refit` em `main.js`): todo resize faz o ConPTY
   redesenhar a tela, e as linhas apareciam repetidas.
+- **Hora por linha numa margem (`stamp.js`):** o ConPTY recebe `STAMP_W` (9) colunas a menos que o terminal, e
+  tudo o que ele manda é deslocado 9 colunas para a direita (`\r` vira `\r` + avança 9; colunas absolutas ganham +9).
+  A hora é escrita na margem com salvar/restaurar cursor quando chega o primeiro caractere visível da linha. Limpar
+  a linha a partir da coluna 1 também limpa a margem. Não trocar por "prefixar o texto": o ConPTY posiciona o cursor
+  por coluna e o texto sairia do lugar.
+- **Depois de um resize o ConPTY reenvia a tela inteira.** Por 0,6 a 1,5 s depois de um resize: o terminal não carimba
+  hora nova nos processos que já rodavam, o grupo ignora linhas que acabou de ver e o log em disco também
+  (`LogWriter::resized`). Um processo que acabou de começar (menos de 2 s) fica de fora, senão perderia as primeiras
+  linhas. O cabeçalho muda de altura num play ou stop, e isso já causa resize.
+- **O log em disco é escrito pelo Rust**, na thread de leitura do processo: continua gravando mesmo se a página
+  recarregar. Os textos (cabeçalho e rodapé do arquivo) vêm traduzidos do front. A limpeza automática só apaga
+  arquivos com o padrão de nome do app, uma pasta abaixo da pasta de logs.
 - **Visão do grupo é por linhas:** a saída de cada processo é quebrada em linhas, perde os comandos de cursor (mantém
   as cores), troca movimento de cursor para a linha de baixo por `\n` (o ConPTY às vezes não manda `\n` e as linhas
   grudavam) e descarta linhas vazias e quadros do spinner do npm.
+- **Histórico em linhas** (`settings.historyLines`, padrão 20.000): vale para o terminal (`scrollback`), a saída
+  guardada de cada processo e as linhas do grupo, assim a busca cobre tudo. Também há um teto em caracteres
+  (`CHARS_PER_LINE`) para programas que redesenham uma linha para sempre sem mandar `\n`.
 - **Config é do front:** o Rust só lê e grava `config.json` inteiro (gravação atômica: escreve `.tmp` e renomeia). A
   forma dos dados está em `src/main.js` (`config`).
 

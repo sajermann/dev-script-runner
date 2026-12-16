@@ -4,22 +4,25 @@
 
 | Arquivo | O que faz |
 |---|---|
-| `src-tauri/src/main.rs` | Entrada do app. Comandos `load_config`, `save_config`, `read_package` (scripts, gerenciador pelo lockfile, conteúdo bruto). Ao sair, mata tudo. |
+| `src-tauri/src/main.rs` | Entrada do app. Comandos `load_config`, `save_config`, `read_package` (scripts, gerenciador pelo lockfile, conteúdo bruto), `default_log_dir`, `open_path` (abre um `.log` ou uma pasta pelo Explorer). Ao sair, mata tudo. |
 | `src-tauri/src/procs.rs` | Processos: inicia no pseudo-terminal (`start_process`), para (`stop_process`), redimensiona (`resize_all`), lista os que rodam (`list_running`). Emite os eventos `proc-output` e `proc-exit`. |
+| `src-tauri/src/log.rs` | Log em disco por play (`LogWriter`): tira códigos de terminal, põe a hora em cada linha, ignora o redesenho após um resize. `cleanup_logs` apaga os antigos (só arquivos com o nome que o app usa). |
 | `src-tauri/src/job.rs` | Job Object do Windows: a árvore de processos morre junta. |
 | `src-tauri/src/tree.rs` | Árvore de processos por PID (com horário de criação): pega quem escapa do job, como apps da Store. |
 | `src-tauri/tauri.conf.json` | Nome, identificador, janela, ícones. |
 | `src-tauri/capabilities/default.json` | Permissões do front (`core:default`, `dialog:default`). |
-| `src/main.js` | Todo o front: estado, terminal (xterm.js), barra lateral, cabeçalho, abas, diálogos, grupos. |
+| `src/main.js` | Todo o front: estado, terminal (xterm.js), barra lateral (com busca), cabeçalho, abas, busca no terminal, diálogos (comando, pacote, grupo, configurações), grupos. |
+| `src/stamp.js` | Hora de chegada em cada linha do terminal, numa margem à esquerda (ver "Decisões" no CLAUDE.md). |
 | `src/i18n.js` | Textos da interface em pt e en (chave e valor), `t()`, idioma atual e `applyStatic()` para o HTML. |
 | `src/style.css` | Estilos por variáveis: tema escuro e claro (o JSON usa as cores Dark+ / Light+ do VS Code). Rodapé da barra lateral. |
-| `index.html` | Estrutura da página e os diálogos de comando e de grupo. |
+| `index.html` | Estrutura da página, a barra de busca do terminal e os diálogos de comando, pacote, grupo e configurações. |
 | `examples/` | Pacotes de teste (`ticker.cjs` simula servidor, teste e crash). |
 
 ## Seções do `src/main.js`
 
-State → DOM helper → Terminal → Targets → Output buffers → Run / stop → Events from the backend → Views →
-Tabs (Terminal / package.json) → Config → Settings (idioma, tema, rodapé) → Boot.
+State → DOM helper → Button icons → Terminal → Targets → Output buffers → Run / stop → Events from the backend →
+Views → Find in terminal → Tabs (Terminal / package.json) → Sidebar search → Config (pacote, comando, grupo) →
+Settings (idioma, tema, rodapé) → Logs on disk → Settings dialog → Boot.
 
 Alvos são identificados como `s:<idDoPacote>:<script>` (script de pacote) e `c:<idDoComando>` (comando livre).
 
@@ -27,7 +30,8 @@ Alvos são identificados como `s:<idDoPacote>:<script>` (script de pacote) e `c:
 
 | Onde | O quê |
 |---|---|
-| `%APPDATA%\com.devscriptrunner.desktop\config.json` | Pacotes, comandos, grupos e preferências (`settings`: idioma e tema). |
+| `%APPDATA%\com.devscriptrunner.desktop\config.json` | Pacotes, comandos, grupos e preferências (`settings`: idioma, tema, histórico em linhas, pasta e dias dos logs). |
+| `%LOCALAPPDATA%\com.devscriptrunner.desktop\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações): `<nome>\<nome> AAAA-MM-DD HH-MM-SS.log`. |
 | `%TEMP%\dev-script-runner\` | `.cmd` temporário de cada execução (apagado ao terminar) e `running.json` (processos rastreados, para limpar depois de um travamento). |
 
 ## Nomes antigos

@@ -2,12 +2,14 @@ import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { t, getLang, setLang, locale, applyStatic } from "./i18n.js";
+import { createStamper, GUTTER, STAMP_W, grayTime } from "./stamp.js";
 // Alias for places where a local variable named `t` (a target) hides the function.
 const tr = t;
 
@@ -15,7 +17,10 @@ const tr = t;
 
 /**
  * Saved to config.json. Targets are addressed as "s:<pkgId>:<script>" or "c:<cmdId>".
- * settings: { lang: "pt" | "en", theme: "system" | "light" | "dark" }
+ * packages: [{ id, path, name (from package.json), label? (name the user gave), saveLog? }]
+ * commands: [{ id, name, cwd, command, saveLog? }]
+ * settings: { lang: "pt" | "en", theme: "system" | "light" | "dark", sidebarWidth?: number,
+ *             historyLines?: number, logDir?: string, logRetentionDays?: number }
  */
 let config = { packages: [], commands: [], groups: [], settings: {} };
 /** pkgId -> { name, dir, manager, scripts:[{name, command}] } or { error } */
@@ -24,9 +29,20 @@ const pkgInfo = {};
 const status = {};
 /** targetId -> raw terminal output (replayed when the view opens) */
 const rawBuf = {};
+/** targetId -> number of line breaks in rawBuf (the history limit counts lines). */
+const rawLines = {};
+/** targetId -> stamper that adds the arrival time to each line (see stamp.js). */
+const stampers = {};
 /** Cleaned lines from every process, in arrival order, for group views. */
 const lines = [];
 const partial = {};
+const partialAt = {};
+/** targetId -> colors still active at the end of its last line (carried to the next one). */
+const sgrCarry = {};
+/** targetId -> last lines seen and until when a repaint is expected (after a resize). */
+const recentLines = {};
+const repaintUntil = {};
+const RECENT_LINES = 400;
 const restartAfterExit = new Set();
 const collapsed = new Set();
 /** { kind: "target" | "group", id } */
@@ -34,8 +50,12 @@ let view = null;
 /** "terminal" or "info" (package.json / command details); only targets have the info tab. */
 let tab = "terminal";
 
-const RAW_MAX = 2_000_000;
-const LINES_MAX = 30_000;
+// History kept per terminal, in lines (Settings). The byte cap only guards against
+// programs that redraw one line forever without ever sending a newline.
+const HISTORY_DEFAULT = 20_000;
+const HISTORY_CHOICES = [5_000, 10_000, 20_000, 50_000, 100_000];
+const CHARS_PER_LINE = 150;
+const historyLines = () => (HISTORY_CHOICES.includes(config.settings?.historyLines) ? config.settings.historyLines : HISTORY_DEFAULT);
 const COLORS = [36, 32, 35, 33, 34, 96, 92, 95, 93, 94, 31];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -60,6 +80,31 @@ function h(tag, props = {}, ...children) {
 }
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- Button icons (Lucide-style, our own static markup) ----------
+
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" class="fill"><path d="M7 4.5v15l12-7.5z" /></svg>',
+  stop: '<svg viewBox="0 0 24 24" class="fill"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>',
+  restart: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>',
+  clear: '<svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z" /><path d="m15 5 4 4" /></svg>',
+  cancel: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 13H8" /><path d="M16 17H8" /><path d="M16 13h-2" /></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>',
+};
+
+function icon(name) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = ICONS[name];
+  return tpl.content.firstElementChild;
+}
+/** Text button with an icon in front: btn("play", t("btn.start"), { onclick }). */
+const btn = (name, label, props = {}) =>
+  h("button", { ...props, class: `with-icon ${props.class || ""}`.trim() }, icon(name), h("span", {}, label));
 // form.name is the form's own name, so fields are looked up explicitly.
 const field = (form, name) => form.querySelector(`[name="${name}"]`);
 
@@ -67,16 +112,20 @@ const field = (form, name) => form.querySelector(`[name="${name}"]`);
 
 const term = new Terminal({
   disableStdin: true,
+  allowProposedApi: true, // search highlights use decorations
   cursorBlink: false,
   cursorStyle: "bar",
   cursorInactiveStyle: "none",
   convertEol: false,
-  scrollback: 20000,
+  scrollback: HISTORY_DEFAULT,
   fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
   fontSize: 13,
 });
 const fit = new FitAddon();
 term.loadAddon(fit);
+const HIGHLIGHT_LIMIT = 1000;
+const search = new SearchAddon({ highlightLimit: HIGHLIGHT_LIMIT });
+term.loadAddon(search);
 term.open($("terminal"));
 
 async function copySelection() {
@@ -120,7 +169,14 @@ function refit() {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     sentSize = size;
-    invoke("resize_all", { cols: term.cols, rows: term.rows }).catch(() => {});
+    // Processes that already printed something repaint it now: no new times for that.
+    // One that just started is printing new lines, so it keeps its times.
+    for (const [tid, st] of Object.entries(status)) {
+      if (st.state !== "running" || Date.now() - st.startedMs < 2000) continue;
+      repaintUntil[tid] = Date.now() + 1500;
+      (stampers[tid] ||= createStamper()).hold(600);
+    }
+    invoke("resize_all", { cols: ptyCols(), rows: term.rows }).catch(() => {});
   }, 150);
 }
 new ResizeObserver(refit).observe($("term-wrap"));
@@ -139,7 +195,7 @@ function getTarget(tid) {
     const pkg = config.packages.find((p) => p.id === pkgId);
     if (!pkg) return null;
     const info = pkgInfo[pkgId];
-    const pkgName = info?.name || pkg.name || t("view.package");
+    const pkgName = pkg.label || info?.name || pkg.name || t("view.package");
     const exists = !!info?.scripts?.some((s) => s.name === script);
     return {
       id: tid,
@@ -148,12 +204,14 @@ function getTarget(tid) {
       cwd: info?.dir,
       command: info && !info.error ? scriptCommand(info, script) : null,
       exists,
+      saveLog: !!pkg.saveLog,
+      logName: `${pkgName} - ${script}`,
     };
   }
   if (tid.startsWith("c:")) {
     const cmd = config.commands.find((c) => c.id === tid.slice(2));
     if (!cmd) return null;
-    return { id: tid, label: cmd.name, short: cmd.name, cwd: cmd.cwd, command: cmd.command, exists: true };
+    return { id: tid, label: cmd.name, short: cmd.name, cwd: cmd.cwd, command: cmd.command, exists: true, saveLog: !!cmd.saveLog, logName: cmd.name };
   }
   return null;
 }
@@ -169,14 +227,39 @@ function allTargetIds() {
 
 // ---------- Output buffers ----------
 
+/** Columns the pseudo console gets: the terminal minus the time gutter. */
+const ptyCols = () => Math.max(20, term.cols - STAMP_W);
+
+function stamped(tid, data, at) {
+  return (stampers[tid] ||= createStamper())(data, at);
+}
+
+function countBreaks(s) {
+  let n = 0;
+  for (let i = s.indexOf("\n"); i !== -1; i = s.indexOf("\n", i + 1)) n++;
+  return n;
+}
+
 function appendRaw(tid, data) {
   let buf = (rawBuf[tid] || "") + data;
-  if (buf.length > RAW_MAX) {
-    // Cut at a line start so we do not land in the middle of an escape sequence.
-    const cut = buf.indexOf("\n", buf.length - RAW_MAX * 0.75);
+  let count = (rawLines[tid] || 0) + countBreaks(data);
+  const max = historyLines();
+  // Trimmed in steps (a fifth over the limit), always at a line start, so no escape
+  // sequence is cut in half.
+  if (count > max * 1.2) {
+    let cut = -1;
+    for (let k = count - max; k > 0; k--) cut = buf.indexOf("\n", cut + 1);
     buf = buf.slice(cut + 1);
+    count = max;
+  }
+  const maxChars = max * CHARS_PER_LINE;
+  if (buf.length > maxChars * 1.2) {
+    const cut = buf.indexOf("\n", buf.length - maxChars);
+    buf = buf.slice(cut === -1 ? buf.length - maxChars : cut + 1);
+    count = countBreaks(buf);
   }
   rawBuf[tid] = buf;
+  rawLines[tid] = count;
 }
 
 /** Strips cursor movement and screen clears, keeping colors, so lines can be interleaved. */
@@ -191,35 +274,70 @@ function cleanLine(l) {
   return l;
 }
 
-function pushLine(tid, line) {
+/**
+ * Each group line starts with no color, but a program (or the pseudo console, which skips
+ * codes that did not change) may set a color on one line and keep using it on the next.
+ * So the colors active at the end of a line are put at the start of that program's next one.
+ */
+function carryColors(tid, line) {
+  const out = (sgrCarry[tid] || "") + line;
+  let state = sgrCarry[tid] || "";
+  for (const m of line.matchAll(/\x1b\[([0-9;]*)m/g)) {
+    const params = m[1];
+    if (params === "" || params === "0") state = "";
+    else if (params.startsWith("0;")) state = `\x1b[${params.slice(2)}m`;
+    else state += m[0];
+  }
+  // Only the last few codes matter; a long chain would just grow.
+  const codes = state.match(/\x1b\[[0-9;]*m/g) || [];
+  sgrCarry[tid] = codes.slice(-8).join("");
+  return out;
+}
+
+function pushLine(tid, line, at = now()) {
   // In a mixed view blank lines and npm's spinner frames are only noise.
   const visible = line.replace(/\x1b\[[0-9;]*m/g, "").trim();
   if (visible === "" || /^[|/\\-]$/.test(visible)) return;
-  const entry = { t: tid, s: line };
+  // After a resize the pseudo console sends its screen again: lines just seen are skipped.
+  const recent = (recentLines[tid] ||= []);
+  const repainting = Date.now() < (repaintUntil[tid] || 0);
+  if (repainting && recent.includes(visible)) return;
+  // Not seen before but part of a repaint (after a page reload): its time is unknown.
+  if (repainting) at = null;
+  recent.push(visible);
+  if (recent.length > RECENT_LINES) recent.shift();
+  const entry = { t: tid, s: line, at };
   lines.push(entry);
-  if (lines.length > LINES_MAX) lines.splice(0, lines.length - LINES_MAX);
+  const max = historyLines();
+  if (lines.length > max * 1.2) lines.splice(0, lines.length - max);
   if (view?.kind === "group") {
     const g = config.groups.find((x) => x.id === view.id);
     if (g?.members.includes(tid)) term.write(groupLine(g, entry));
   }
 }
 
-function feedLines(tid, data) {
+function feedLines(tid, data, at) {
   // The pseudo console sometimes moves the cursor to the next row instead of
   // sending a newline; without this, two lines would be glued together.
   data = data.replace(/\x1b\[\d*(;\d*)?[HfEB]/g, "\n");
   const parts = ((partial[tid] || "") + data).split("\n");
+  // A line carries the time its first piece arrived.
+  let lineAt = partial[tid] ? partialAt[tid] || at : at;
   partial[tid] = parts.pop();
   if (partial[tid].length > 8000) {
     parts.push(partial[tid]);
     partial[tid] = "";
   }
-  for (const p of parts) pushLine(tid, cleanLine(p));
+  for (const p of parts) {
+    pushLine(tid, carryColors(tid, cleanLine(p)), lineAt);
+    lineAt = at;
+  }
+  partialAt[tid] = parts.length ? at : lineAt;
 }
 
 function flushPartial(tid) {
   if (partial[tid]) {
-    pushLine(tid, cleanLine(partial[tid]));
+    pushLine(tid, carryColors(tid, cleanLine(partial[tid])), partialAt[tid]);
     partial[tid] = "";
   }
 }
@@ -228,14 +346,14 @@ function groupLine(g, entry) {
   const idx = g.members.indexOf(entry.t);
   const color = COLORS[idx % COLORS.length];
   const name = getTarget(entry.t)?.short || "?";
-  return `\x1b[${color}m[${name}]\x1b[0m ${entry.s}\x1b[0m\r\n`;
+  return `${grayTime(entry.at)}\x1b[${color}m[${name}]\x1b[0m ${entry.s}\x1b[0m\r\n`;
 }
 
 /** A gray marker line, written to both the raw buffer and the group lines. */
 function note(tid, text, color = 90) {
   const msg = `\x1b[${color}m── ${text} ──\x1b[0m`;
   flushPartial(tid);
-  const raw = `\r\n${msg}\r\n`;
+  const raw = stamped(tid, `\r\n${msg}\r\n`, now());
   appendRaw(tid, raw);
   if (view?.kind === "target" && view.id === tid) term.write(raw);
   pushLine(tid, msg);
@@ -250,19 +368,30 @@ async function startTarget(tid) {
     if (t) note(tid, tr("note.cannotStart"), 31);
     return;
   }
-  status[tid] = { state: "running", at: now(), runId: null };
-  note(tid, `${hhmm(now())}  ${t.command}   (${t.cwd})`, 90);
+  const startedAt = now();
+  // startedMs only for runs started in this page: after a reload they count as old.
+  status[tid] = { state: "running", at: startedAt, runId: null, startedMs: Date.now() };
+  stampers[tid] = createStamper(); // a new run starts on a clean line
+  recentLines[tid] = [];
+  sgrCarry[tid] = "";
+  note(tid, `${t.command}   (${t.cwd})`, 90);
   render();
   try {
     refit();
-    const runId = await invoke("start_process", {
+    const run = await invoke("start_process", {
       id: tid,
       cwd: t.cwd,
       command: t.command,
-      cols: term.cols,
+      cols: ptyCols(),
       rows: term.rows,
+      log: t.saveLog ? logSpec(t, startedAt) : null,
     });
-    if (status[tid]?.state === "running" && status[tid].runId == null) status[tid].runId = runId;
+    if (status[tid]?.state === "running" && status[tid].runId == null) {
+      status[tid].runId = run.runId;
+      status[tid].logPath = run.logPath;
+    }
+    if (run.logPath) note(tid, tr("note.logging", { path: run.logPath }), 90);
+    if (run.logError) note(tid, tr("note.logFailed", { err: run.logError }), 33);
   } catch (err) {
     status[tid] = { state: "crashed", at: now(), code: null };
     note(tid, tr("note.startFailed", { err }), 31);
@@ -300,9 +429,11 @@ async function restartGroup(gid) {
 
 listen("proc-output", ({ payload }) => {
   const { id, data } = payload;
-  appendRaw(id, data);
-  feedLines(id, data);
-  if (view?.kind === "target" && view.id === id) term.write(data);
+  const at = now();
+  const out = stamped(id, data, at);
+  appendRaw(id, out);
+  feedLines(id, data, at);
+  if (view?.kind === "target" && view.id === id) term.write(out);
 });
 
 listen("proc-exit", ({ payload }) => {
@@ -310,6 +441,7 @@ listen("proc-exit", ({ payload }) => {
   const st = status[id];
   if (st && st.runId != null && st.runId !== runId) return; // exit of an older run
   const at = now();
+  const logPath = st?.logPath;
   if (stopped) {
     status[id] = { state: "stopped", at, code };
     note(id, tr("note.stopped", { time: hhmm(at) }), 90);
@@ -320,6 +452,7 @@ listen("proc-exit", ({ payload }) => {
     status[id] = { state: "crashed", at, code };
     note(id, tr("note.crashed", { time: hhmm(at), code: code ?? "?" }), 31);
   }
+  if (logPath) status[id].logPath = logPath;
   render();
   if (restartAfterExit.delete(id)) startTarget(id);
 });
@@ -328,9 +461,11 @@ listen("proc-exit", ({ payload }) => {
 
 function openView(next) {
   view = next;
+  closeFind(false);
   term.reset();
   if (view.kind === "target") {
-    term.write(rawBuf[view.id] || "");
+    // The buffer may start at any line: the cursor goes past the time gutter first.
+    term.write(GUTTER + (rawBuf[view.id] || ""));
   } else {
     const g = groupById(view.id);
     if (g) {
@@ -369,13 +504,116 @@ function groupState(g) {
 
 function clearOutput() {
   if (!view) return;
-  if (view.kind === "target") rawBuf[view.id] = "";
+  closeFind(false);
+  if (view.kind === "target") {
+    rawBuf[view.id] = "";
+    rawLines[view.id] = 0;
+  }
   else {
     const g = groupById(view.id);
     for (let i = lines.length - 1; i >= 0; i--) if (g?.members.includes(lines[i].t)) lines.splice(i, 1);
   }
   term.reset();
+  if (view.kind === "target") term.write(GUTTER);
 }
+
+// ---------- Find in terminal ----------
+// The search addon looks at the whole xterm buffer: the visible rows and all the scrollback.
+
+let findCase = false;
+let findResult = { index: -1, count: 0 };
+
+const findAvailable = () => !!view && (view.kind === "group" || tab === "terminal");
+
+function findOptions(incremental = false) {
+  const css = getComputedStyle(document.documentElement);
+  const amber = css.getPropertyValue("--amber").trim();
+  const blue = css.getPropertyValue("--blue").trim();
+  return {
+    caseSensitive: findCase,
+    incremental,
+    decorations: {
+      matchBackground: amber + "55",
+      matchOverviewRuler: amber,
+      activeMatchBackground: blue + "99",
+      activeMatchBorder: blue,
+      activeMatchColorOverviewRuler: blue,
+    },
+  };
+}
+
+function renderFindCount() {
+  const input = $("find-input");
+  const { index, count } = findResult;
+  const empty = !input.value;
+  input.classList.toggle("none", !empty && count === 0);
+  $("find-count").textContent = empty
+    ? ""
+    : count === 0
+      ? t("find.none")
+      : index < 0
+        ? t("find.many", { n: count })
+        : t("find.count", { i: index + 1, n: count >= HIGHLIGHT_LIMIT ? `${count}+` : count });
+}
+
+search.onDidChangeResults(({ resultIndex, resultCount }) => {
+  findResult = { index: resultIndex, count: resultCount };
+  renderFindCount();
+});
+
+function runFind(dir = "next", incremental = false) {
+  const q = $("find-input").value;
+  if (!q) {
+    search.clearDecorations();
+    findResult = { index: -1, count: 0 };
+    renderFindCount();
+    return;
+  }
+  const opts = findOptions(incremental);
+  dir === "prev" ? search.findPrevious(q, opts) : search.findNext(q, opts);
+}
+
+function openFind() {
+  if (!findAvailable()) return;
+  const bar = $("find-bar");
+  const input = $("find-input");
+  bar.hidden = false;
+  // Selected text in the terminal becomes the search, like in VS Code.
+  const sel = term.getSelection();
+  if (sel && !sel.includes("\n")) input.value = sel;
+  input.focus();
+  input.select();
+  if (input.value) runFind("next", true);
+}
+
+function closeFind(focusTerm = true) {
+  if ($("find-bar").hidden) return;
+  $("find-bar").hidden = true;
+  search.clearDecorations();
+  term.clearSelection();
+  findResult = { index: -1, count: 0 };
+  if (focusTerm) term.focus();
+}
+
+$("find-input").addEventListener("input", () => runFind("next", true));
+$("find-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runFind(e.shiftKey ? "prev" : "next");
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeFind();
+  }
+});
+$("find-next").addEventListener("click", () => runFind("next"));
+$("find-prev").addEventListener("click", () => runFind("prev"));
+$("find-close").addEventListener("click", () => closeFind());
+$("find-case").addEventListener("click", () => {
+  findCase = !findCase;
+  $("find-case").classList.toggle("on", findCase);
+  runFind("next", true);
+  $("find-input").focus();
+});
 
 function copyAll() {
   term.selectAll();
@@ -401,8 +639,9 @@ function renderHeader() {
   }
 
   const tools = [
-    h("button", { onclick: clearOutput, title: t("btn.clearTitle") }, t("btn.clear")),
-    h("button", { onclick: copyAll, title: t("btn.copyAllTitle") }, t("btn.copyAll")),
+    btn("search", t("btn.find"), { onclick: openFind, title: t("btn.findTitle") }),
+    btn("clear", t("btn.clear"), { onclick: clearOutput, title: t("btn.clearTitle") }),
+    btn("copy", t("btn.copyAll"), { onclick: copyAll, title: t("btn.copyAllTitle") }),
   ];
 
   if (view.kind === "target") {
@@ -418,9 +657,10 @@ function renderHeader() {
     const running = isRunning(view.id);
     actions.append(
       running
-        ? h("button", { class: "danger", onclick: () => stopTarget(view.id) }, t("btn.stop"))
-        : h("button", { class: "primary", onclick: () => startTarget(view.id), disabled: !target.exists }, t("btn.start")),
-      h("button", { onclick: () => restartTarget(view.id), disabled: !target.exists }, t("btn.restart")),
+        ? btn("stop", t("btn.stop"), { class: "danger", onclick: () => stopTarget(view.id) })
+        : btn("play", t("btn.start"), { class: "primary", onclick: () => startTarget(view.id), disabled: !target.exists }),
+      btn("restart", t("btn.restart"), { onclick: () => restartTarget(view.id), disabled: !target.exists }),
+      ...(status[view.id]?.logPath ? [logButton(view.id)] : []),
       ...(tab === "terminal" ? tools : []),
     );
     return;
@@ -446,16 +686,15 @@ function renderHeader() {
       ),
     );
   }
-  actions.append(
-    gs.running
-      ? h("button", { class: "danger", onclick: () => stopGroup(g.id) }, t("btn.stopAll"))
-      : null,
-    gs.running < gs.total
-      ? h("button", { class: "primary", onclick: () => startGroup(g.id) }, gs.running ? t("btn.startStopped") : t("btn.startAll"))
-      : null,
-    h("button", { onclick: () => restartGroup(g.id) }, t("btn.restart")),
+  // append() would write a skipped button (null) as the text "null".
+  const buttons = [
+    gs.running && btn("stop", t("btn.stopAll"), { class: "danger", onclick: () => stopGroup(g.id) }),
+    gs.running < gs.total &&
+      btn("play", gs.running ? t("btn.startStopped") : t("btn.startAll"), { class: "primary", onclick: () => startGroup(g.id) }),
+    btn("restart", t("btn.restart"), { onclick: () => restartGroup(g.id) }),
     ...tools,
-  );
+  ];
+  actions.append(...buttons.filter(Boolean));
 }
 
 // ---------- Tabs: Terminal / package.json ----------
@@ -476,6 +715,7 @@ function renderTabs() {
         class: tab === key ? "active" : "",
         onclick: () => {
           tab = key;
+          if (key !== "terminal") closeFind(false);
           render();
           if (key === "terminal") {
             refit();
@@ -605,7 +845,7 @@ function renderInfo() {
     const c = config.commands.find((x) => `c:${x.id}` === tid);
     if (c) {
       box.append(
-        section(t("info.command"), kv([[t("info.name"), c.name], [t("info.folder"), c.cwd], [t("info.command"), c.command]]), h("div", { class: "row" }, h("button", { onclick: () => editCommand(c) }, t("btn.edit")))),
+        section(t("info.command"), kv([[t("info.name"), c.name], [t("info.folder"), c.cwd], [t("info.command"), c.command]]), h("div", { class: "row" }, btn("edit", t("btn.edit"), { onclick: () => editCommand(c) }))),
         section(t("info.cmdFile"), h("pre", {}, `@echo off\nchcp 65001 >nul\ncd /d "${c.cwd}"\n${c.command}`)),
       );
     }
@@ -623,12 +863,56 @@ function isSelected(kind, id) {
   return view?.kind === kind && view.id === id ? " selected" : "";
 }
 
+// ---------- Sidebar search ----------
+
+let searchQuery = "";
+// Lowercase without accents, so "configuracao" finds "Configuração".
+const norm = (str) => (str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Every word of the query must appear in one of the texts.
+function matches(...texts) {
+  const words = norm(searchQuery).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = texts.map(norm).join("\n");
+  return words.every((w) => hay.includes(w));
+}
+const emptyNote = (key) => h("div", { class: "empty-note" }, t(searchQuery.trim() ? "side.noResults" : key));
+
+function setSearch(value) {
+  searchQuery = value;
+  $("search").value = value;
+  $("search-clear").hidden = !value;
+  renderSidebar();
+}
+
+$("search").addEventListener("input", (e) => setSearch(e.target.value));
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    setSearch("");
+    e.target.blur();
+  }
+});
+$("search-clear").addEventListener("click", () => {
+  setSearch("");
+  $("search").focus();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    if ($("term-wrap").contains(document.activeElement) && findAvailable()) return openFind();
+    $("search").focus();
+    $("search").select();
+  }
+});
+
 function renderSidebar() {
+  const searching = !!searchQuery.trim();
+
   // Groups
   const groupsEl = $("groups");
   groupsEl.replaceChildren();
-  if (!config.groups.length) groupsEl.append(h("div", { class: "empty-note" }, t("side.noGroups")));
-  for (const g of config.groups) {
+  const groups = config.groups.filter((g) => matches(g.name));
+  if (!groups.length) groupsEl.append(emptyNote("side.noGroups"));
+  for (const g of groups) {
     const gs = groupState(g);
     groupsEl.append(
       h(
@@ -653,10 +937,16 @@ function renderSidebar() {
   // Packages
   const pkgsEl = $("packages");
   pkgsEl.replaceChildren();
-  if (!config.packages.length) pkgsEl.append(h("div", { class: "empty-note" }, t("side.noPackages")));
+  let shownPkgs = 0;
   for (const p of config.packages) {
     const info = pkgInfo[p.id];
-    const isCollapsed = collapsed.has(p.id);
+    // Package name or folder matches: show all its scripts; otherwise only the matching scripts.
+    const pkgMatches = matches(p.label, info?.name, p.name, p.path);
+    const scripts = pkgMatches ? info?.scripts || [] : (info?.scripts || []).filter((s) => matches(s.name, s.command));
+    if (searching && !pkgMatches && !scripts.length) continue;
+    shownPkgs++;
+    // While searching, packages open so the matching scripts are visible.
+    const isCollapsed = !searching && collapsed.has(p.id);
     const runningHere = (info?.scripts || []).filter((s) => isRunning(`s:${p.id}:${s.name}`)).length;
     pkgsEl.append(
       h(
@@ -665,16 +955,18 @@ function renderSidebar() {
           class: "row-item pkg",
           title: p.path,
           onclick: () => {
+            if (searching) return;
             isCollapsed ? collapsed.delete(p.id) : collapsed.add(p.id);
             renderSidebar();
           },
         },
         h("span", { class: "caret" }, isCollapsed ? "▸" : "▾"),
-        h("span", { class: "name" }, info?.name || p.name || p.path),
+        h("span", { class: "name" }, pkgLabel(p)),
         h("span", { class: "meta" }, info?.error ? t("side.error") : runningHere ? t("side.runningCount", { n: runningHere }) : info?.manager || ""),
         h(
           "span",
           { class: "btns" },
+          h("button", { class: "icon", title: t("side.edit"), onclick: (e) => (e.stopPropagation(), editPackage(p)) }, "✎"),
           h("button", { class: "icon", title: t("side.reread"), onclick: (e) => (e.stopPropagation(), refreshPackage(p)) }, "↻"),
           h("button", { class: "icon", title: t("side.removePackage"), onclick: (e) => (e.stopPropagation(), removePackage(p)) }, "✕"),
         ),
@@ -685,7 +977,7 @@ function renderSidebar() {
       pkgsEl.append(h("div", { class: "empty-note", style: "padding-left:30px;color:var(--red)" }, info.error));
       continue;
     }
-    for (const s of info?.scripts || []) {
+    for (const s of scripts) {
       const tid = `s:${p.id}:${s.name}`;
       pkgsEl.append(
         h(
@@ -699,11 +991,14 @@ function renderSidebar() {
     }
   }
 
+  if (!shownPkgs) pkgsEl.append(emptyNote("side.noPackages"));
+
   // Commands
   const cmdsEl = $("commands");
   cmdsEl.replaceChildren();
-  if (!config.commands.length) cmdsEl.append(h("div", { class: "empty-note" }, t("side.noCommands")));
-  for (const c of config.commands) {
+  const commands = config.commands.filter((c) => matches(c.name, c.command, c.cwd));
+  if (!commands.length) cmdsEl.append(emptyNote("side.noCommands"));
+  for (const c of commands) {
     const tid = `c:${c.id}`;
     cmdsEl.append(
       h(
@@ -759,22 +1054,56 @@ async function addPackage() {
     filters: [{ name: "package.json", extensions: ["json"] }],
   });
   if (!picked) return;
+  const added = [];
   for (const path of [].concat(picked)) {
     if (config.packages.some((p) => p.path.toLowerCase() === path.toLowerCase())) continue;
     const p = { id: uid(), path, name: "" };
     config.packages.push(p);
+    added.push(p);
     await refreshPackage(p);
   }
   saveConfig();
   render();
+  // One package: its dialog opens right away (name, save to disk). Several: edit them later.
+  if (added.length === 1) editPackage(added[0], true);
 }
+
+const pkgLabel = (p) => p.label || pkgInfo[p.id]?.name || p.name || p.path;
+
+// Package dialog
+const pkgDialog = $("package-dialog");
+let editingPackage = null;
+
+function editPackage(p, isNew = false) {
+  editingPackage = p;
+  const f = pkgDialog.querySelector("form");
+  $("package-dialog-title").textContent = isNew ? t("dlg.newPackage") : t("dlg.editPackage");
+  const label = field(f, "label");
+  label.value = p.label || "";
+  label.placeholder = pkgInfo[p.id]?.name || p.name || "";
+  field(f, "path").value = p.path;
+  field(f, "saveLog").checked = !!p.saveLog;
+  pkgDialog.returnValue = "";
+  pkgDialog.showModal();
+}
+
+pkgDialog.addEventListener("close", () => {
+  if (pkgDialog.returnValue !== "ok" || !editingPackage) return;
+  const f = pkgDialog.querySelector("form");
+  const label = field(f, "label").value.trim();
+  if (label) editingPackage.label = label;
+  else delete editingPackage.label;
+  editingPackage.saveLog = field(f, "saveLog").checked;
+  saveConfig();
+  render();
+});
 
 function runningIn(prefix) {
   return Object.keys(status).filter((tid) => tid.startsWith(prefix) && isRunning(tid));
 }
 
 async function removePackage(p) {
-  const name = pkgInfo[p.id]?.name || p.path;
+  const name = pkgLabel(p);
   if (!(await ask(t("ask.removePackage", { name }), { title: t("ask.removePackageTitle"), kind: "warning" }))) return;
   for (const tid of runningIn(`s:${p.id}:`)) await stopTarget(tid);
   config.packages = config.packages.filter((x) => x !== p);
@@ -796,6 +1125,7 @@ function editCommand(c = null) {
   field(f, "name").value = c?.name || "";
   field(f, "cwd").value = c?.cwd || "";
   field(f, "command").value = c?.command || "";
+  field(f, "saveLog").checked = !!c?.saveLog;
   cmdDialog.returnValue = "";
   cmdDialog.showModal();
 }
@@ -808,7 +1138,12 @@ $("pick-cwd").addEventListener("click", async () => {
 cmdDialog.addEventListener("close", () => {
   if (cmdDialog.returnValue !== "ok") return;
   const f = cmdDialog.querySelector("form");
-  const data = { name: field(f, "name").value.trim(), cwd: field(f, "cwd").value.trim(), command: field(f, "command").value.trim() };
+  const data = {
+    name: field(f, "name").value.trim(),
+    cwd: field(f, "cwd").value.trim(),
+    command: field(f, "command").value.trim(),
+    saveLog: field(f, "saveLog").checked,
+  };
   if (!data.name || !data.cwd || !data.command) return;
   if (editingCommand) Object.assign(editingCommand, data);
   else config.commands.push({ id: uid(), ...data });
@@ -845,7 +1180,7 @@ function editGroup(g = null) {
   for (const p of config.packages) {
     const info = pkgInfo[p.id];
     if (!info?.scripts?.length) continue;
-    list.append(h("div", { class: "gt-head" }, info.name));
+    list.append(h("div", { class: "gt-head" }, pkgLabel(p)));
     for (const s of info.scripts) list.append(option(`s:${p.id}:${s.name}`, s.name, s.command));
   }
   if (config.commands.length) {
@@ -965,9 +1300,139 @@ $("theme-btn").addEventListener("click", () => {
   saveConfig();
 });
 
+// Sidebar width: dragged on its right edge, saved when the drag ends.
+const SIDEBAR_DEFAULT = 300;
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX_SHARE = 0.6; // of the window width
+
+function clampSidebar(w) {
+  return Math.round(Math.max(SIDEBAR_MIN, Math.min(w, window.innerWidth * SIDEBAR_MAX_SHARE)));
+}
+
+function applySidebarWidth() {
+  const w = clampSidebar(settings().sidebarWidth || SIDEBAR_DEFAULT);
+  document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
+}
+window.addEventListener("resize", applySidebarWidth);
+
+$("sidebar-resizer").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const handle = e.currentTarget;
+  handle.setPointerCapture(e.pointerId);
+  document.body.classList.add("resizing");
+  const move = (ev) => {
+    settings().sidebarWidth = clampSidebar(ev.clientX);
+    applySidebarWidth();
+  };
+  const up = () => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    handle.removeEventListener("pointercancel", up);
+    document.body.classList.remove("resizing");
+    saveConfig();
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
+  handle.addEventListener("pointercancel", up);
+});
+
+$("sidebar-resizer").addEventListener("dblclick", () => {
+  delete settings().sidebarWidth;
+  applySidebarWidth();
+  saveConfig();
+});
+
 // The browser is opened by the app itself, outside any process tree it manages.
 $("donate").addEventListener("click", () => {
   openUrl(DONATE_URL).catch((err) => console.error("openUrl", err));
+});
+
+// ---------- Logs on disk ----------
+
+let defaultLogDir = "";
+const RETENTION_DEFAULT = 30;
+const logDir = () => settings().logDir || defaultLogDir;
+const retentionDays = () => (Number.isInteger(settings().logRetentionDays) ? settings().logRetentionDays : RETENTION_DEFAULT);
+
+/** What the backend needs to write one play's log; the texts go translated. */
+function logSpec(target, at) {
+  return {
+    dir: logDir(),
+    name: target.logName,
+    header: [
+      target.label,
+      `${t("log.started")}: ${at.toLocaleString(locale())}`,
+      `${t("log.folder")}: ${target.cwd}`,
+      `${t("log.command")}: ${target.command}`,
+    ].join("\n"),
+    texts: { stopped: t("log.stopped"), exited: t("log.exited"), crashed: t("log.crashed"), code: t("log.code") },
+  };
+}
+
+async function openPath(path, dir = false) {
+  try {
+    await invoke("open_path", { path, dir });
+  } catch (err) {
+    await ask(t("ask.openLogFailed", { err }), { kind: "error" });
+  }
+}
+
+const logButton = (tid) =>
+  btn("file", t("btn.openLog"), { onclick: () => openPath(status[tid].logPath), title: t("btn.openLogTitle") });
+
+function cleanupLogs() {
+  const days = retentionDays();
+  if (days > 0 && logDir()) invoke("cleanup_logs", { dir: logDir(), days }).catch((err) => console.error("cleanup_logs", err));
+}
+
+// ---------- Settings dialog ----------
+
+const setDialog = $("settings-dialog");
+const setForm = setDialog.querySelector("form");
+
+function renderEstimate() {
+  const n = Number(field(setForm, "historyLines").value) || HISTORY_DEFAULT;
+  const mb = (bytes) => Math.max(1, Math.round(bytes / 1e6));
+  // Text is kept as UTF-16 (2 bytes a character); xterm keeps 12 bytes per cell.
+  $("history-estimate").textContent = t("set.estimate", {
+    mb: mb(n * CHARS_PER_LINE * 2),
+    term: mb(n * term.cols * 12),
+  });
+}
+
+function openSettings() {
+  const select = field(setForm, "historyLines");
+  select.replaceChildren(
+    ...HISTORY_CHOICES.map((n) => h("option", { value: n, selected: n === historyLines() }, n.toLocaleString(locale()))),
+  );
+  renderEstimate();
+  field(setForm, "logDir").value = logDir();
+  field(setForm, "logRetentionDays").value = retentionDays();
+  setDialog.returnValue = "";
+  setDialog.showModal();
+}
+
+field(setForm, "historyLines").addEventListener("change", renderEstimate);
+$("settings-btn").addEventListener("click", openSettings);
+$("pick-log-dir").addEventListener("click", async () => {
+  const dir = await openDialog({ directory: true, title: t("set.logDir"), defaultPath: field(setForm, "logDir").value || undefined });
+  if (dir) field(setForm, "logDir").value = dir;
+});
+$("open-log-dir").addEventListener("click", () => openPath(field(setForm, "logDir").value.trim() || defaultLogDir, true));
+$("default-log-dir").addEventListener("click", () => (field(setForm, "logDir").value = defaultLogDir));
+
+setDialog.addEventListener("close", () => {
+  if (setDialog.returnValue !== "ok") return;
+  settings().historyLines = Number(field(setForm, "historyLines").value) || HISTORY_DEFAULT;
+  const dir = field(setForm, "logDir").value.trim();
+  if (!dir || dir === defaultLogDir) delete settings().logDir;
+  else settings().logDir = dir;
+  const days = parseInt(field(setForm, "logRetentionDays").value, 10);
+  settings().logRetentionDays = Number.isFinite(days) && days >= 0 ? days : RETENTION_DEFAULT;
+  term.options.scrollback = historyLines();
+  saveConfig();
+  cleanupLogs();
 });
 
 // ---------- Boot ----------
@@ -983,10 +1448,14 @@ async function boot() {
     settings: saved.settings || {},
   };
   appVersion = await getVersion().catch(() => "");
+  defaultLogDir = await invoke("default_log_dir").catch(() => "");
+  term.options.scrollback = historyLines();
+  cleanupLogs();
+  applySidebarWidth();
   applyLanguage();
   await Promise.all(config.packages.map((p) => refreshPackage(p)));
   // After a window reload, processes started before are still running.
-  for (const r of await invoke("list_running")) status[r.id] = { state: "running", at: now(), runId: r.runId };
+  for (const r of await invoke("list_running")) status[r.id] = { state: "running", at: now(), runId: r.runId, logPath: r.logPath };
   render();
   refit();
 }
