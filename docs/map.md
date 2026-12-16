@@ -4,7 +4,7 @@
 
 | Arquivo | O que faz |
 |---|---|
-| `src-tauri/src/main.rs` | Entrada do app. Comandos `load_config`, `save_config`, `read_package` (scripts, gerenciador pelo lockfile, conteúdo bruto), `default_log_dir`, `open_path` (abre um `.log` ou uma pasta pelo Explorer). Ao sair, mata tudo. |
+| `src-tauri/src/main.rs` | Entrada do app. Comandos `load_config`, `save_config`, `backup_config`, `export_config`, `read_config_file` (backup das configurações), `read_package` (scripts, gerenciador pelo lockfile, conteúdo bruto), `default_log_dir`, `open_path` (abre um `.log` ou uma pasta pelo Explorer). Ao sair, mata tudo. |
 | `src-tauri/src/procs.rs` | Processos: inicia no pseudo-terminal (`start_process`), para (`stop_process`), redimensiona (`resize_all`), lista os que rodam (`list_running`). Emite os eventos `proc-output` e `proc-exit`. |
 | `src-tauri/src/log.rs` | Log em disco por play (`LogWriter`): tira códigos de terminal, põe a hora em cada linha, ignora o redesenho após um resize. `cleanup_logs` apaga os antigos (só arquivos com o nome que o app usa). |
 | `src-tauri/src/job.rs` | Job Object do Windows: a árvore de processos morre junta. |
@@ -30,7 +30,8 @@ Alvos são identificados como `s:<idDoPacote>:<script>` (script de pacote) e `c:
 
 | Onde | O quê |
 |---|---|
-| `data\config.json` | Pacotes, comandos, grupos e preferências (`settings`: idioma, tema, histórico em linhas, pasta e dias dos logs). |
+| `data\config.json` | Versão do formato (`version`), pacotes, comandos, grupos e preferências (`settings`: idioma, tema, histórico em linhas, pasta e dias dos logs). |
+| `data\config.*.bak.json` | Cópias do config: antes de converter um formato antigo (`v0`, `v1`...) e antes de importar um backup (`before-import`). |
 | `data\window-state.json` | Tamanho, posição e se a janela estava maximizada (plugin `window-state`, gravado ao fechar). |
 | `data\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações): `<nome>\<nome> AAAA-MM-DD HH-MM-SS.log`. |
 

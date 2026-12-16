@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog, ask, message } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { t, getLang, setLang, locale, applyStatic, LANGS, systemLang, langName } from "./i18n.js";
@@ -17,6 +17,8 @@ const tr = t;
 
 /**
  * Saved to config.json. Targets are addressed as "s:<pkgId>:<script>" or "c:<cmdId>".
+ * version: CONFIG_VERSION (a file without it is version 0). Changing this shape means a new version and a
+ *          step in CONFIG_MIGRATIONS, so files saved by older versions of the app still open.
  * packages: [{ id, path, name (from package.json), label? (name the user gave), saveLog? }]
  * commands: [{ id, name, cwd, command, saveLog? }]
  * settings: { lang?: "pt" | "en" (absent = system), theme: "system" | "light" | "dark", sidebarWidth?: number,
@@ -1025,6 +1027,51 @@ function render() {
 
 // ---------- Config ----------
 
+/** Version of the config.json shape this app writes. */
+const CONFIG_VERSION = 1;
+
+/**
+ * Steps that turn a config of version N into N + 1, keyed by N. A new version adds one step here
+ * (rename, move, drop or fill fields) and bumps CONFIG_VERSION; steps are never edited afterwards.
+ */
+const CONFIG_MIGRATIONS = {
+  // 0 → 1: files from before versioning. Same shape, only the "version" field is new.
+  0: (c) => c,
+};
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const configVersion = (raw) => (Number.isInteger(raw?.version) && raw.version >= 0 ? raw.version : 0);
+
+/** Looks like a config of this app (a saved config.json or a backup of one). */
+const looksLikeConfig = (raw) =>
+  isObject(raw) && ["packages", "commands", "groups"].some((k) => Array.isArray(raw[k]));
+
+/**
+ * Brings a config read from disk up to CONFIG_VERSION. Returns { config, from }.
+ * A config from a newer app is kept as is (its unknown fields are not touched).
+ */
+function migrateConfig(raw) {
+  let c = isObject(raw) ? structuredClone(raw) : {};
+  const from = configVersion(c);
+  for (let v = from; v < CONFIG_VERSION; v++) {
+    c = CONFIG_MIGRATIONS[v](c);
+    c.version = v + 1;
+  }
+  const list = (x) => (Array.isArray(x) ? x : []);
+  const { version, packages, commands, groups, settings, ...rest } = c;
+  return {
+    from,
+    config: {
+      version: Math.max(from, CONFIG_VERSION),
+      packages: list(packages),
+      commands: list(commands),
+      groups: list(groups).map((g) => ({ ...g, members: list(g.members) })),
+      settings: isObject(settings) ? settings : {},
+      ...rest,
+    },
+  };
+}
+
 async function saveConfig() {
   try {
     await invoke("save_config", { config });
@@ -1446,24 +1493,93 @@ setDialog.addEventListener("close", () => {
   cleanupLogs();
 });
 
+// Backup: the whole config (packages, commands, groups, settings) to a file, and back.
+
+const JSON_FILTER = [{ name: "JSON", extensions: ["json"] }];
+
+async function exportConfig() {
+  const date = new Date().toISOString().slice(0, 10);
+  const path = await saveDialog({
+    title: t("set.export"),
+    defaultPath: `dev-script-runner-config-${date}.json`,
+    filters: JSON_FILTER,
+  });
+  if (!path) return;
+  try {
+    await invoke("export_config", { path, config });
+    await message(t("ask.exported", { path }), { title: t("set.backup"), kind: "info" });
+  } catch (err) {
+    await message(t("ask.exportFailed", { err }), { title: t("set.backup"), kind: "error" });
+  }
+}
+
+async function importConfig() {
+  if (Object.keys(status).some(isRunning)) {
+    await message(t("ask.importRunning"), { title: t("set.backup"), kind: "warning" });
+    return;
+  }
+  const path = await openDialog({ title: t("set.import"), filters: JSON_FILTER, multiple: false, directory: false });
+  if (!path) return;
+  let raw;
+  try {
+    raw = await invoke("read_config_file", { path });
+  } catch (err) {
+    await message(t("ask.importFailed", { err }), { title: t("set.backup"), kind: "error" });
+    return;
+  }
+  if (!looksLikeConfig(raw)) {
+    await message(t("ask.importInvalid"), { title: t("set.backup"), kind: "error" });
+    return;
+  }
+  if (configVersion(raw) > CONFIG_VERSION) {
+    await message(t("ask.importNewer", { v: configVersion(raw) }), { title: t("set.backup"), kind: "error" });
+    return;
+  }
+  const { config: imported } = migrateConfig(raw);
+  const counts = { p: imported.packages.length, c: imported.commands.length, g: imported.groups.length };
+  if (!(await ask(t("ask.importConfirm", counts), { title: t("set.import"), kind: "warning" }))) return;
+
+  // The current one is copied aside first, in case the import was a mistake.
+  await invoke("backup_config", { tag: "before-import", overwrite: true }).catch((err) => console.error("backup_config", err));
+  config = imported;
+  await saveConfig();
+  setDialog.close("cancel"); // its fields show the old settings
+  for (const id of Object.keys(pkgInfo)) delete pkgInfo[id];
+  view = null;
+  term.options.scrollback = historyLines();
+  applySidebarWidth();
+  applyLanguage();
+  cleanupLogs();
+  await Promise.all(config.packages.map((p) => refreshPackage(p)));
+  render();
+  refit();
+}
+
+$("export-config").addEventListener("click", exportConfig);
+$("import-config").addEventListener("click", importConfig);
+
 // ---------- Boot ----------
 
 async function boot() {
   // Language and theme from the system first, so nothing shows untranslated or flashes.
   applyLanguage();
   const saved = await invoke("load_config").catch(() => ({}));
-  config = {
-    packages: saved.packages || [],
-    commands: saved.commands || [],
-    groups: saved.groups || [],
-    settings: saved.settings || {},
-  };
+  const { config: loaded, from } = migrateConfig(saved);
+  config = loaded;
+  if (from < CONFIG_VERSION) {
+    // Converted from an older app: the original is copied aside first, then saved in the new shape.
+    await invoke("backup_config", { tag: `v${from}`, overwrite: false }).catch((err) => console.error("backup_config", err));
+    await saveConfig();
+  }
   appVersion = await getVersion().catch(() => "");
   defaultLogDir = await invoke("default_log_dir").catch(() => "");
   term.options.scrollback = historyLines();
   cleanupLogs();
   applySidebarWidth();
   applyLanguage();
+  if (from > CONFIG_VERSION) {
+    await message(t("ask.configNewer", { v: from }), { title: t("ask.configNewerTitle"), kind: "warning" });
+  }
   await Promise.all(config.packages.map((p) => refreshPackage(p)));
   // After a window reload, processes started before are still running.
   for (const r of await invoke("list_running")) status[r.id] = { state: "running", at: now(), runId: r.runId, logPath: r.logPath };

@@ -91,6 +91,12 @@ filho, `test` termina com 0, `broken` morre com código 1).
   processos da cópia que já está aberta.
 - **Config é do front:** o Rust só lê e grava `config.json` inteiro (gravação atômica: escreve `.tmp` e renomeia). A
   forma dos dados está em `src/main.js` (`config`).
+- **O `config.json` tem versão** (`version`, `CONFIG_VERSION` em `main.js`; arquivo sem o campo é versão 0). Mudou a
+  forma dos dados (campo novo, removido, renomeado): sobe `CONFIG_VERSION` e acrescenta um passo em
+  `CONFIG_MIGRATIONS` (de N para N+1). Passos antigos nunca são editados. Ao abrir um arquivo antigo, o app guarda
+  uma cópia (`config.v<N>.bak.json`) e grava convertido. Arquivo de versão mais nova abre com aviso e mantém os
+  campos que não conhece. O backup (exportar/importar, nas configurações) usa o mesmo formato e a mesma conversão;
+  importar exige tudo parado e guarda antes `config.before-import.bak.json`.
 
 ## Convenções
 

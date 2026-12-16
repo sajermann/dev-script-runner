@@ -78,6 +78,36 @@ fn save_config(config: Value) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
+/// Copy of config.json kept aside (`config.<tag>.bak.json`): before an old version is converted
+/// (tag `v0`, `v1`...: only the first copy is kept, the one closest to what the user had) and
+/// before an import (tag `before-import`, replaced each time).
+#[tauri::command]
+fn backup_config(tag: String, overwrite: bool) -> Result<(), String> {
+    if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("invalid backup tag: {tag}"));
+    }
+    let path = config_path()?;
+    let backup = path.with_file_name(format!("config.{tag}.bak.json"));
+    if path.exists() && (overwrite || !backup.exists()) {
+        std::fs::copy(&path, &backup).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Backup of the config to a file the user picked.
+#[tauri::command]
+fn export_config(path: String, config: Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+/// Reads a config backup the user picked; the front checks its shape and version.
+#[tauri::command]
+fn read_config_file(path: String) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 struct Script {
     name: String,
@@ -195,6 +225,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load_config,
             save_config,
+            backup_config,
+            export_config,
+            read_config_file,
             read_package,
             procs::start_process,
             procs::stop_process,
