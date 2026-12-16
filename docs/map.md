@@ -30,8 +30,13 @@ Alvos são identificados como `s:<idDoPacote>:<script>` (script de pacote) e `c:
 
 | Onde | O quê |
 |---|---|
-| `%APPDATA%\com.devscriptrunner.desktop\config.json` | Pacotes, comandos, grupos e preferências (`settings`: idioma, tema, histórico em linhas, pasta e dias dos logs). |
-| `%LOCALAPPDATA%\com.devscriptrunner.desktop\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações): `<nome>\<nome> AAAA-MM-DD HH-MM-SS.log`. |
+| `data\config.json` | Pacotes, comandos, grupos e preferências (`settings`: idioma, tema, histórico em linhas, pasta e dias dos logs). |
+| `data\window-state.json` | Tamanho, posição e se a janela estava maximizada (plugin `window-state`, gravado ao fechar). |
+| `data\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações): `<nome>\<nome> AAAA-MM-DD HH-MM-SS.log`. |
+
+`data\` fica ao lado do `.exe`; em desenvolvimento, na raiz do projeto (ignorada pelo git). Se não der para gravar
+lá, vale `%APPDATA%\com.devscriptrunner.desktop\`, que também é de onde a config antiga é copiada na primeira vez.
+O WebView2 continua guardando o cache dele em `%LOCALAPPDATA%\com.devscriptrunner.desktop\` (não é config).
 | `%TEMP%\dev-script-runner\` | `.cmd` temporário de cada execução (apagado ao terminar) e `running.json` (processos rastreados, para limpar depois de um travamento). |
 
 ## Nomes antigos

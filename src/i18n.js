@@ -4,11 +4,13 @@
 const strings = {
   pt: {
     "lang.name": "Português",
-    "lang.switchTo": "Mudar para English",
+    "lang.system": "Idioma: igual ao sistema ({name})",
+    "lang.fixed": "Idioma: {name}",
     "theme.system": "Tema: igual ao sistema",
     "theme.light": "Tema: claro",
     "theme.dark": "Tema: escuro",
     "footer.by": "Por Bruno Sajermann",
+    "footer.github": "Código no GitHub",
     "footer.version": "Versão {v}",
     "footer.donate": "Doar",
 
@@ -122,7 +124,6 @@ const strings = {
     "dlg.pickPackages": "Escolha um ou mais package.json",
     "dlg.pickFolder": "Pasta onde o comando roda",
     "dlg.phName": "backend python",
-    "dlg.phGroup": "agenda",
     "dlg.saveLog": "Salvar a saída em disco",
     "dlg.saveLogHint": "Um arquivo .log por play, com data e hora em cada linha e sem os códigos de cor. A pasta fica nas configurações (engrenagem).",
     "dlg.editPackage": "Editar pacote",
@@ -163,11 +164,13 @@ const strings = {
 
   en: {
     "lang.name": "English",
-    "lang.switchTo": "Mudar para Português",
+    "lang.system": "Language: same as system ({name})",
+    "lang.fixed": "Language: {name}",
     "theme.system": "Theme: same as system",
     "theme.light": "Theme: light",
     "theme.dark": "Theme: dark",
     "footer.by": "By Bruno Sajermann",
+    "footer.github": "Source code on GitHub",
     "footer.version": "Version {v}",
     "footer.donate": "Donate",
 
@@ -281,7 +284,6 @@ const strings = {
     "dlg.pickPackages": "Pick one or more package.json",
     "dlg.pickFolder": "Folder the command runs in",
     "dlg.phName": "python backend",
-    "dlg.phGroup": "calendar",
     "dlg.saveLog": "Save the output to disk",
     "dlg.saveLogHint": "One .log file per play, with the date and time on every line and no color codes. The folder is in the settings (gear).",
     "dlg.editPackage": "Edit package",
@@ -323,8 +325,21 @@ const strings = {
 
 export const LANGS = Object.keys(strings);
 
-// Portuguese until the user picks another language (saved in config.json).
-let lang = "pt";
+/** The system's language when we have it (Portuguese for any pt-*), English otherwise. */
+export function systemLang() {
+  const tags = navigator.languages?.length ? navigator.languages : [navigator.language || ""];
+  for (const tag of tags) {
+    const base = tag.toLowerCase().split("-")[0];
+    if (strings[base]) return base;
+  }
+  return "en";
+}
+
+/** A language's name written in that language ("Português", "English"). */
+export const langName = (code) => strings[code]?.["lang.name"] || code;
+
+// Follows the system until the user picks a language (saved in config.json).
+let lang = systemLang();
 
 export const getLang = () => lang;
 

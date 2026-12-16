@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, ask } from "@tauri-apps/plugin-dialog";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { t, getLang, setLang, locale, applyStatic } from "./i18n.js";
+import { t, getLang, setLang, locale, applyStatic, LANGS, systemLang, langName } from "./i18n.js";
 import { createStamper, GUTTER, STAMP_W, grayTime } from "./stamp.js";
 // Alias for places where a local variable named `t` (a target) hides the function.
 const tr = t;
@@ -19,7 +19,7 @@ const tr = t;
  * Saved to config.json. Targets are addressed as "s:<pkgId>:<script>" or "c:<cmdId>".
  * packages: [{ id, path, name (from package.json), label? (name the user gave), saveLog? }]
  * commands: [{ id, name, cwd, command, saveLog? }]
- * settings: { lang: "pt" | "en", theme: "system" | "light" | "dark", sidebarWidth?: number,
+ * settings: { lang?: "pt" | "en" (absent = system), theme: "system" | "light" | "dark", sidebarWidth?: number,
  *             historyLines?: number, logDir?: string, logRetentionDays?: number }
  */
 let config = { packages: [], commands: [], groups: [], settings: {} };
@@ -1228,6 +1228,7 @@ window.addEventListener("focus", () => {
 // ---------- Settings: language, theme, footer ----------
 
 const DONATE_URL = "https://ko-fi.com/brunosajermann";
+const REPO_URL = "https://github.com/sajermann/dev-script-runner";
 const THEMES = ["system", "light", "dark"];
 const THEME_ICONS = {
   system: '<svg viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /></svg>',
@@ -1277,18 +1278,25 @@ function applyTheme() {
 }
 systemDark.addEventListener("change", applyTheme);
 
+// "system" (the default) follows the system's language, like the theme does.
+const LANG_MODES = ["system", ...LANGS];
+const langMode = () => (LANGS.includes(settings().lang) ? settings().lang : "system");
+
 function applyLanguage() {
-  if (settings().lang) setLang(settings().lang);
-  else setLang(getLang());
+  const mode = langMode();
+  setLang(mode === "system" ? systemLang() : mode);
   applyStatic();
-  $("lang-btn").title = `${t("lang.name")} · ${t("lang.switchTo")}`;
+  $("lang-btn").title =
+    mode === "system" ? t("lang.system", { name: langName(getLang()) }) : t("lang.fixed", { name: langName(mode) });
   $("app-version").textContent = appVersion ? t("footer.version", { v: appVersion }) : "";
   applyTheme(); // its tooltip is translated too
   render();
 }
 
 $("lang-btn").addEventListener("click", () => {
-  settings().lang = getLang() === "pt" ? "en" : "pt";
+  const next = LANG_MODES[(LANG_MODES.indexOf(langMode()) + 1) % LANG_MODES.length];
+  if (next === "system") delete settings().lang;
+  else settings().lang = next;
   applyLanguage();
   saveConfig();
 });
@@ -1344,6 +1352,9 @@ $("sidebar-resizer").addEventListener("dblclick", () => {
 });
 
 // The browser is opened by the app itself, outside any process tree it manages.
+$("github-btn").addEventListener("click", () => {
+  openUrl(REPO_URL).catch((err) => console.error("openUrl", err));
+});
 $("donate").addEventListener("click", () => {
   openUrl(DONATE_URL).catch((err) => console.error("openUrl", err));
 });

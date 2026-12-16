@@ -1,0 +1,67 @@
+# Builds the portable version of Dev Script Runner (a zip with the .exe; no installer).
+# A tag v* (e.g. v0.1.0) creates a draft GitHub release with the zip; running it by hand
+# (Actions > Release > Run workflow) only uploads the zip as a workflow artifact.
+# The Rust tests run first.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # tag v<version> = release; v<version>-<anything> (e.g. v0.2.0-dev) = test build, published as a pre-release
+      - name: Tag matches the app version
+        id: tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = '${{ github.ref_name }}'
+          if ($tag -ne "v$version" -and -not $tag.StartsWith("v$version-")) {
+            throw "Tag $tag does not match the version in tauri.conf.json ($version): use v$version or v$version-<suffix>"
+          }
+          $prerelease = ($tag -ne "v$version").ToString().ToLower()
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests (Rust)
+        working-directory: src-tauri
+        run: cargo test
+
+      # Same script as `npm run portable`: only the .exe (front end embedded) in a zip, no installer.
+      - name: Build (portable zip)
+        run: npm run portable
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dev-script-runner-portable
+          path: release/*.zip
+
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ steps.tag.outputs.prerelease == 'true' }}
+          files: release/*.zip

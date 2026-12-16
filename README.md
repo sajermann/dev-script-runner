@@ -35,7 +35,7 @@ the window shows whether it is running, and you can stop it or read its output a
   app, or the app crashing, kills everything it started.
 - **Package details:** a `package.json` tab shows what was read, when, and the file formatted as in VS Code.
 - **Settings:** how many lines of history each terminal keeps, the logs folder and how long to keep the logs.
-- Light and dark themes (or follow the system), English and Portuguese.
+- Light and dark themes and English or Portuguese; both follow the system until you pick one.
 
 ### Requirements
 
@@ -57,6 +57,16 @@ npm run tauri build
 
 The installer is written to `src-tauri/target/release/bundle/`.
 
+### Building the portable version
+
+```powershell
+npm run portable
+```
+
+This writes `release/Dev-Script-Runner-<version>-portable-x64.zip`: just unzip it and run
+`Dev Script Runner.exe`. The GitHub Actions workflow builds the same zip; pushing a tag `v<version>`
+creates a draft release with it.
+
 ### Trying it out
 
 `examples/demo-back` and `examples/demo-front` are test packages: `dev` behaves like a server that starts a
@@ -66,9 +76,17 @@ child process, `test` finishes with code 0, and `broken` dies with code 1.
 
 | Where | What |
 |---|---|
-| `%APPDATA%\com.devscriptrunner.desktop\config.json` | Packages, commands, groups and settings. |
-| `%LOCALAPPDATA%\com.devscriptrunner.desktop\logs\` | Logs on disk (default folder; it can be changed in the settings). |
+| `data\config.json` | Packages, commands, groups and settings. |
+| `data\window-state.json` | Window size and position. |
+| `data\logs\` | Logs on disk (default folder; it can be changed in the settings). |
 | `%TEMP%\dev-script-runner\` | Temporary files of the running commands. |
+
+`data\` is a folder next to `Dev Script Runner.exe`, so the app is fully portable: copy the folder and
+everything comes along. In development it is the `data\` folder at the project root. If the app's folder
+cannot be written (for example inside `Program Files`), `%APPDATA%\com.devscriptrunner.desktop\` is used
+instead.
+
+Only one copy of the app runs at a time: opening it again brings the open window to the front.
 
 ### How it works
 
@@ -121,7 +139,7 @@ mostra se está rodando, e dá para parar ou ver a saída a qualquer momento.
   como no VS Code.
 - **Configurações:** quantas linhas de histórico cada terminal guarda, a pasta dos logs e por quanto tempo
   guardar os logs.
-- Tema claro e escuro (ou igual ao sistema), português e inglês.
+- Tema claro e escuro e português ou inglês; os dois seguem o sistema até você escolher.
 
 ### Requisitos
 
@@ -143,6 +161,16 @@ npm run tauri build
 
 O instalador fica em `src-tauri/target/release/bundle/`.
 
+### Gerar a versão portátil
+
+```powershell
+npm run portable
+```
+
+Gera `release/Dev-Script-Runner-<versão>-portable-x64.zip`: é só descompactar e abrir o
+`Dev Script Runner.exe`. O workflow do GitHub Actions gera o mesmo zip; mandar uma tag `v<versão>` cria
+uma release em rascunho com ele.
+
 ### Para testar
 
 `examples/demo-back` e `examples/demo-front` são pacotes de teste: `dev` simula um servidor que inicia um
@@ -152,9 +180,16 @@ processo filho, `test` termina com código 0 e `broken` morre com código 1.
 
 | Onde | O quê |
 |---|---|
-| `%APPDATA%\com.devscriptrunner.desktop\config.json` | Pacotes, comandos, grupos e configurações. |
-| `%LOCALAPPDATA%\com.devscriptrunner.desktop\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações). |
+| `data\config.json` | Pacotes, comandos, grupos e configurações. |
+| `data\window-state.json` | Tamanho e posição da janela. |
+| `data\logs\` | Logs em disco (pasta padrão; dá para trocar nas configurações). |
 | `%TEMP%\dev-script-runner\` | Arquivos temporários dos comandos em execução. |
+
+`data\` é uma pasta ao lado do `Dev Script Runner.exe`, então o app é totalmente portátil: copiou a pasta,
+levou tudo junto. Em desenvolvimento é a pasta `data\` na raiz do projeto. Se a pasta do app não puder ser
+gravada (por exemplo dentro de `Arquivos de Programas`), é usada a `%APPDATA%\com.devscriptrunner.desktop\`.
+
+Só uma cópia do app roda por vez: abrir de novo traz a janela que já está aberta para a frente.
 
 ### Como funciona
 

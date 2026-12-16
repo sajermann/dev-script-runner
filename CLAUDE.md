@@ -33,6 +33,7 @@ parar e ver a saída.
 npm install
 npm run tauri dev     # janela em modo dev
 npm run tauri build   # instalador em src-tauri/target/release/bundle/
+npm run portable      # zip portátil em release/ (o mesmo que o GitHub Actions gera)
 ```
 
 Mudança no front recarrega só a página: os processos continuam, mas o texto antigo do terminal some. Mudança no Rust
@@ -83,6 +84,11 @@ filho, `test` termina com 0, `broken` morre com código 1).
 - **Histórico em linhas** (`settings.historyLines`, padrão 20.000): vale para o terminal (`scrollback`), a saída
   guardada de cada processo e as linhas do grupo, assim a busca cobre tudo. Também há um teto em caracteres
   (`CHARS_PER_LINE`) para programas que redesenham uma linha para sempre sem mandar `\n`.
+- **Dados ao lado do app (`data\`), não no AppData:** pedido do usuário, para o portátil levar tudo junto. Em
+  desenvolvimento é a `data\` da raiz do projeto. Pasta sem permissão de escrita cai no AppData.
+- **Uma instância só** (`tauri-plugin-single-instance`, o primeiro plugin): a limpeza de processos que sobraram
+  (`cleanup_leftovers`) roda no `setup`, depois da trava. Se rodasse antes, abrir o app de novo mataria os
+  processos da cópia que já está aberta.
 - **Config é do front:** o Rust só lê e grava `config.json` inteiro (gravação atômica: escreve `.tmp` e renomeia). A
   forma dos dados está em `src/main.js` (`config`).
 
@@ -91,7 +97,8 @@ filho, `test` termina com 0, `broken` morre com código 1).
 - Código, nomes e comentários em inglês. **Nenhum texto de interface fixo no código:** todo texto vai em
   `src/i18n.js` (chave e valor), **nos dois idiomas** (`pt` e `en`), e é usado com `t("chave", { var })`. No HTML,
   use `data-i18n`, `data-i18n-title`, `data-i18n-placeholder` ou `data-i18n-html` (este só para marcação nossa).
-  O padrão é português; idioma e tema (sistema/claro/escuro) ficam em `config.settings`.
+  Idioma e tema seguem o sistema até o usuário escolher (idioma: sistema/pt/en; tema: sistema/claro/escuro), em
+  `config.settings`. Placeholders que são exemplos (pasta, comando) ficam fixos em inglês, sem tradução.
 - Cores só por variável CSS (`:root` = escuro, `:root[data-theme="light"]` = claro). O terminal tem a paleta de cada
   tema em `TERM_THEMES` (`main.js`).
 - Links externos (como o Doar, `ko-fi.com/brunosajermann`) abrem com `openUrl` do `tauri-plugin-opener`: o navegador
