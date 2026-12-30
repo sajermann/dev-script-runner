@@ -89,6 +89,8 @@ filho, `test` termina com 0, `broken` morre com código 1).
 - **Uma instância só** (`tauri-plugin-single-instance`, o primeiro plugin): a limpeza de processos que sobraram
   (`cleanup_leftovers`) roda no `setup`, depois da trava. Se rodasse antes, abrir o app de novo mataria os
   processos da cópia que já está aberta.
+- **A janela nasce escondida** (`visible: false` no `tauri.conf.json`) e só aparece no `setup`, depois que o plugin
+  `window-state` devolveu posição e tamanho. Sem isso ela pisca no lugar padrão antes de ir para o certo.
 - **Config é do front:** o Rust só lê e grava `config.json` inteiro (gravação atômica: escreve `.tmp` e renomeia). A
   forma dos dados está em `src/main.js` (`config`).
 - **O `config.json` tem versão** (`version`, `CONFIG_VERSION` em `main.js`; arquivo sem o campo é versão 0). Mudou a

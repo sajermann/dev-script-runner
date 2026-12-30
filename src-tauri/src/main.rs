@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tauri::{Manager, RunEvent};
+use tauri_plugin_window_state::StateFlags;
 
 /// Where the app keeps its data (config, logs, window state).
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -215,8 +216,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // Size, position (which monitor) and maximized state come back as they were.
-        .plugin(tauri_plugin_window_state::Builder::default().with_filename(window_state).build())
-        .setup(|_| {
+        // Visibility is left out: the window is created hidden and `setup` always shows it.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_filename(window_state)
+                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                .build(),
+        )
+        .setup(|app| {
+            // Created hidden (tauri.conf.json) and shown only here, after the plugin put it back
+            // in place; otherwise it flashes at the default position first.
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
             // Whatever a previous run could not stop (the app was killed or crashed) is stopped now.
             procs::cleanup_leftovers();
             Ok(())
